@@ -15,6 +15,7 @@ logger = logging.getLogger(__name__)
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:160.0) Gecko/20100101 Firefox/160.0"
 MIN_HTML_BYTES = 1000
 
+
 def make_session() -> requests.Session:
     s = requests.Session()
     s.headers.update({"User-Agent": UA, "Accept-Language": "th,en;q=0.9"})

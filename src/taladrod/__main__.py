@@ -13,8 +13,11 @@ def main() -> None:
 
     q = sub.add_parser("score", help="score downloaded images")
     q.add_argument("--device", default="cpu", choices=["cpu", "mps"])
-    q.add_argument("--aesthetic", action="store_true",
-               help="blend in topiq_iaa at 25%% (off by default: rho=-0.04 vs human ratings)")
+    q.add_argument(
+        "--aesthetic",
+        action="store_true",
+        help="blend in topiq_iaa at 25%% (off by default: rho=-0.04 vs human ratings)",
+    )
 
     args = p.parse_args()
     logging.basicConfig(

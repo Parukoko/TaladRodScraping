@@ -13,7 +13,15 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-score = ["opencv-python-headless", "numpy", "pillow", "torch", "torchvision", "pyiqa"]
+score = [
+    "opencv-python-headless",
+    "numpy",
+    "pillow",
+    "torch",
+    "torchvision",
+    "pyiqa",
+    "easyocr>=1.7.2",
+]
 dev = ["pytest", "ruff"]
 
 [build-system]

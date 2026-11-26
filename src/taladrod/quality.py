@@ -30,15 +30,22 @@ OVEREXPOSED_FRACTION = 0.10  # p90
 MIN_LONG_SIDE = 600  # taladrod serves images at max 600px
 
 QUALITY_KEYS = (
-    "technical_score", "aesthetic_score", "quality_raw", "quality_features",
-    "quality_flags", "quality_explanation", "percentile_in_dataset",
+    "technical_score",
+    "aesthetic_score",
+    "quality_raw",
+    "quality_features",
+    "quality_flags",
+    "quality_explanation",
+    "percentile_in_dataset",
 )
+
 
 def _mark_unscored(img: dict, error: str) -> None:
     for k in QUALITY_KEYS:
         img.pop(k, None)
     img["quality_score"] = None
     img["error"] = error
+
 
 def to_0_10(raw: float, metric: str) -> float:
     if metric in ("topiq_nr", "clipiqa+", "maniqa"):  # ~0-1
@@ -275,7 +282,7 @@ def score_listings(
         "technical_model": f"pyiqa:{TECH_METRIC} (KonIQ-10k)",
         "aesthetic_model": f"pyiqa:{AES_METRIC} (AVA)" if aesthetic else None,
         "weights": {
-            "technical": TECH_WEIGHT,
+            "technical": TECH_WEIGHT if aesthetic else 1.0,
             "aesthetic": AES_WEIGHT if aesthetic else 0.0,
         },
         "sharpness_blur_threshold": SHARPNESS_BLUR_THRESHOLD,
@@ -293,7 +300,8 @@ def score_listings(
         "Scored %d images; mean %.2f; wrote %s; report at %s",
         len(scored),
         all_scores.mean() if len(scored) else float("nan"),
-        data_path, output_dir / "quality_report.html",
+        data_path,
+        output_dir / "quality_report.html",
     )
     return cars
 
@@ -309,10 +317,12 @@ def write_contact_sheet(scored: list[dict], out: Path, meta: dict, n: int = 20) 
 
     def card(img: dict) -> str:
         flags = " ".join(f"<span class=flag>{f}</span>" for f in img["quality_flags"])
+        sub = f"tech {img['technical_score']}"
+        if img.get("aesthetic_score") is not None:
+            sub += f" · aes {img['aesthetic_score']}"
         return (
             f"<figure><img src='{html.escape(img['local_path'])}' loading=lazy>"
-            f"<figcaption><b>{img['quality_score']:.1f}</b> "
-            f"<small>tech {img['technical_score']} · aes {img['aesthetic_score']}</small><br>"
+            f"<figcaption><b>{img['quality_score']:.1f}</b> <small>{sub}</small><br>"
             f"<small>{html.escape(img['local_path'].split('/')[-1])}</small> {flags}<br>"
             f"<small>{html.escape(img['quality_explanation'])}</small></figcaption></figure>"
         )
