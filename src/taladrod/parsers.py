@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+
 from .config import DETAIL_URL
 
 _MK_RE = re.compile(r"MK\s*=\s*'([^']*)'")
@@ -11,6 +12,8 @@ _OG_IMAGE_RE = re.compile(
 IMG_BASE = "https://imgc2.taladrod.com/c/cidx"
 
 logger = logging.getLogger(__name__)
+
+
 def _extract_sch_data(html: str) -> dict:
     marker = "SchDataJSON="
     start = html.find(marker)
@@ -19,6 +22,7 @@ def _extract_sch_data(html: str) -> dict:
     start += len(marker)
     obj, _end = json.JSONDecoder().raw_decode(html, start)
     return obj
+
 
 def parse_listing_page(html: str) -> list[dict]:
     data = _extract_sch_data(html)
@@ -40,17 +44,20 @@ def parse_listing_page(html: str) -> list[dict]:
             logger.debug("Duplicate car ID found: %s", cid)
             continue
         seen.add(cid)
-        parsed_cars.append({
-            "cid": car["cid"],
-            "make_id": car["mk"],
-            "model": car["model"],
-            "name": car["namemmt"],
-            "year": int(car["yr4"]),
-            "price": int(car["prc"].replace(",", "")),
-            "source_url": f"{DETAIL_URL}?cid={car['cid']}",
-        })
+        parsed_cars.append(
+            {
+                "cid": car["cid"],
+                "make_id": car["mk"],
+                "model": car["model"],
+                "name": car["namemmt"],
+                "year": int(car["yr4"]),
+                "price": int(car["prc"].replace(",", "")),
+                "source_url": f"{DETAIL_URL}?cid={car['cid']}",
+            }
+        )
     logger.info("Parsed %d cars from listing page", len(parsed_cars))
     return parsed_cars
+
 
 def parse_make_table(js: str) -> dict[str, str]:
     m = _MK_RE.search(js)
@@ -65,6 +72,7 @@ def parse_make_table(js: str) -> dict[str, str]:
         table[make_id] = name
     return table
 
+
 def _parse_mileage(html: str) -> int | None:
     m = _MILEAGE_RE.search(html)
     return int(m.group(1).replace(",", "")) if m else None
@@ -75,7 +83,7 @@ def _parse_image_urls(html: str) -> list[str]:
     if not og:
         logger.warning("og:image not found")
         return []
-    prefix = og.group(1)                     # "014/108/59"
+    prefix = og.group(1)  # "014/108/59"
     pat = re.compile(
         rf"https://imgc2\.taladrod\.com/c/cidx/{re.escape(prefix)}_(\d+)\.jpg"
     )

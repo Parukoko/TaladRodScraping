@@ -1,10 +1,18 @@
 import json
 import logging
 
+import requests
 from tqdm import tqdm
 
-from taladrod.config import DEFAULT_LIMIT, LIST_URL, MMT_URL, OUTPUT_DIR, CAR_TYPES, PRIMARY_ORDER
-from taladrod.http import fetch, make_session, download
+from taladrod.config import (
+    CAR_TYPES,
+    DEFAULT_LIMIT,
+    LIST_URL,
+    MMT_URL,
+    OUTPUT_DIR,
+    PRIMARY_ORDER,
+)
+from taladrod.http import download, fetch, make_session
 from taladrod.parsers import parse_detail_page, parse_listing_page, parse_make_table
 
 logger = logging.getLogger(__name__)
@@ -13,14 +21,14 @@ logger = logging.getLogger(__name__)
 def scrape(limit: int = DEFAULT_LIMIT) -> list[dict]:
     session = make_session()
 
-    makes = parse_make_table(fetch(session, MMT_URL))             
+    makes = parse_make_table(fetch(session, MMT_URL))
 
     cars = parse_listing_page(fetch(session, LIST_URL))
     if len(cars) < limit:
         logger.warning("Only %d cars available (limit %d)", len(cars), limit)
     cars = cars[:limit]
 
-    for car in cars:                                              
+    for car in cars:
         car["make"] = makes.get(car["make_id"])
         if car["make"] is None:
             logger.warning("Unknown make_id=%s cid=%s", car["make_id"], car["cid"])
@@ -37,12 +45,13 @@ def scrape(limit: int = DEFAULT_LIMIT) -> list[dict]:
 
     assign_categories(session, cars)
     download_images(session, cars)
-
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)                 
+    _quality_check(cars)
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     out = OUTPUT_DIR / "listings.json"
     out.write_text(json.dumps(cars, ensure_ascii=False, indent=2), encoding="utf-8")
     logger.info("Wrote %d cars to %s (%d failed)", len(cars), out, len(failed))
     return cars
+
 
 def download_images(session, cars: list[dict]) -> None:
     images_dir = OUTPUT_DIR / "images"
@@ -60,7 +69,7 @@ def download_images(session, cars: list[dict]) -> None:
             try:
                 download(session, url, images_dir / filename)
                 ok += 1
-            except Exception as e:
+            except (requests.RequestException, ValueError, OSError) as e:
                 logger.warning("Image failed cid=%s %s: %s", car["cid"], url, e)
                 entry["local_path"] = None
                 entry["error"] = str(e)
@@ -69,6 +78,7 @@ def download_images(session, cars: list[dict]) -> None:
         car["images"] = images
 
     logger.info("Images: %d ok, %d failed", ok, failed)
+
 
 def assign_categories(session, cars: list[dict]) -> None:
     members: dict[str, set[str]] = {}
@@ -83,3 +93,21 @@ def assign_categories(session, cars: list[dict]) -> None:
         car["category"] = cats[0] if cats else None
         if not cats:
             logger.warning("No category cid=%s %s", car["cid"], car["model"])
+
+
+def _quality_check(cars: list[dict]) -> None:
+    no_images = sum(1 for c in cars if not c.get("images"))
+    no_mileage = sum(1 for c in cars if c.get("mileage_km") is None)
+    no_category = sum(1 for c in cars if c.get("category") is None)
+    logger.info(
+        "Quality check: %d cars | no images %d | no mileage %d | no category %d",
+        len(cars),
+        no_images,
+        no_mileage,
+        no_category,
+    )
+    if no_images > len(cars) * 0.1:
+        logger.error(
+            "More than 10%% of cars have no images; site may be throttling. "
+            "Delete short files in .cache/html and rerun."
+        )

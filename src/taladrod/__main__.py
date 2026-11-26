@@ -1,3 +1,34 @@
+import argparse
 import logging
 
-logging.basicConfig(level=logging.INFO, format='%(levelname)s %(name)s: %(message)s')
+from taladrod.config import DEFAULT_LIMIT
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(prog="taladrod")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("scrape", help="scrape listings + download images")
+    s.add_argument("--limit", type=int, default=DEFAULT_LIMIT)
+
+    q = sub.add_parser("score", help="score downloaded images")
+    q.add_argument("--device", default="cpu", choices=["cpu", "mps"])
+    q.add_argument("--no-aesthetic", action="store_true")
+
+    args = p.parse_args()
+    logging.basicConfig(
+        level=logging.INFO, format="%(levelname)s %(name)s: %(message)s"
+    )
+
+    if args.cmd == "scrape":
+        from taladrod.pipeline import scrape
+
+        scrape(limit=args.limit)
+    elif args.cmd == "score":
+        from taladrod.quality import score_listings
+
+        score_listings(device=args.device, aesthetic=not args.no_aesthetic)
+
+
+if __name__ == "__main__":
+    main()

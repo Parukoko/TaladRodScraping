@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from taladrod.config import CAR_TYPES, PRIMARY_ORDER
-from taladrod.parsers import parse_listing_page, parse_make_table, parse_detail_page
+from taladrod.parsers import parse_detail_page, parse_listing_page, parse_make_table
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -9,10 +9,12 @@ FIXTURES = Path(__file__).parent / "fixtures"
 def load(name: str) -> str:
     return (FIXTURES / name).read_text(encoding="utf-8")
 
+
 def test_listing_count_and_unique():
     cars = parse_listing_page(load("schc_new.html"))
     assert len(cars) > 100
     assert len({c["cid"] for c in cars}) == len(cars)
+
 
 def test_listing_types():
     for c in parse_listing_page(load("schc_new.html")):
@@ -30,6 +32,7 @@ def test_listing_known_car():
     assert first["model"] == "EVEREST"
     assert first["year"] == 2025
 
+
 def test_make_table():
     makes = parse_make_table(load("mmt.js"))
     assert makes["46"] == "KIA"
@@ -37,9 +40,11 @@ def test_make_table():
     assert makes["10"] == "FORD"
     assert "0" not in makes
 
+
 def test_detail_mileage():
     d = parse_detail_page(load("cardet_2934807.html"))
     assert d["mileage_km"] == 280000
+
 
 def test_detail_images_only_this_car():
     urls = parse_detail_page(load("cardet_2934807.html"))["image_urls"]
@@ -48,10 +53,12 @@ def test_detail_images_only_this_car():
     assert all("T3" not in u and "?" not in u for u in urls)
     assert urls[0].endswith("_1.jpg") and urls[-1].endswith("_4.jpg")
 
+
 def test_detail_no_mileage():
     html = '<meta property="og:image" content="https://imgc2.taladrod.com/c/cidx/014/108/59_1.jpg" />'
     assert parse_detail_page(html)["mileage_km"] is None
     assert len(parse_detail_page(html)["image_urls"]) == 1
+
 
 def test_primary_order_matches_types():
     assert set(PRIMARY_ORDER) == set(CAR_TYPES.values())
