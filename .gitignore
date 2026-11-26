@@ -227,3 +227,4 @@ output/
 
 #cache
 src/cache/
+.*
