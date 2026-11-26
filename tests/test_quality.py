@@ -162,19 +162,16 @@ def test_score_listings_end_to_end(tmp_path, monkeypatch):
             }
         )
     (tmp_path / "listings.json").write_text(json.dumps(cars))
-
     out = quality.score_listings(tmp_path)
     good, bad = out[0]["images"][0], out[1]["images"][0]
+    data = json.loads((tmp_path / "data.json").read_text())
+    assert data[0]["images"][0]["quality_score"] == good["quality_score"]
     assert good["quality_score"] > bad["quality_score"]
     assert "too_dark" in bad["quality_flags"]
     assert out[0]["images"][1]["quality_score"] is None  # failed download untouched
     assert out[0]["photo_quality"]["n_scored"] == 1
     assert (tmp_path / "quality_report.html").exists()
-    assert (
-        json.loads((tmp_path / "listings.json").read_text())[0]["images"][0][
-            "quality_score"
-        ]
-        == good["quality_score"]
-    )
+    listings = json.loads((tmp_path / "listings.json").read_text())
+    assert listings[0]["images"][0]["quality_score"] is None
     monkeypatch.setattr(quality, "Scorer", lambda **_: pytest.fail("cache miss"))
     quality.score_listings(tmp_path)

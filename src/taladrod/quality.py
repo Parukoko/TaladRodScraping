@@ -29,6 +29,16 @@ UNDEREXPOSED_FRACTION = 0.30  # p90; black tyres/interiors are normal
 OVEREXPOSED_FRACTION = 0.10  # p90
 MIN_LONG_SIDE = 600  # taladrod serves images at max 600px
 
+QUALITY_KEYS = (
+    "technical_score", "aesthetic_score", "quality_raw", "quality_features",
+    "quality_flags", "quality_explanation", "percentile_in_dataset",
+)
+
+def _mark_unscored(img: dict, error: str) -> None:
+    for k in QUALITY_KEYS:
+        img.pop(k, None)
+    img["quality_score"] = None
+    img["error"] = error
 
 def to_0_10(raw: float, metric: str) -> float:
     if metric in ("topiq_nr", "clipiqa+", "maniqa"):  # ~0-1
@@ -177,7 +187,7 @@ def _cache_key(path: Path, aesthetic: bool) -> str:
 def score_listings(
     output_dir: Path = OUTPUT_DIR,
     device: str = "cpu",
-    aesthetic: bool = True,
+    aesthetic: bool = False,
 ) -> list[dict]:
 
     listings_path = output_dir / "listings.json"
@@ -197,13 +207,13 @@ def score_listings(
     for img in tqdm(entries, desc="Scoring images", unit="img"):
         path = output_dir / img["local_path"]
         if not path.exists():
-            img.update(quality_score=None, error="file missing")
+            _mark_unscored(img, "file missing")
             continue
         key = _cache_key(path, aesthetic)
         if key not in cache:
             bgr = cv2.imread(str(path), cv2.IMREAD_COLOR)
             if bgr is None:
-                img.update(quality_score=None, error="unreadable image")
+                _mark_unscored(img, "file unreadable")
                 continue
             if scorer is None:
                 scorer = Scorer(device=device, aesthetic=aesthetic)

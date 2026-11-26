@@ -13,7 +13,8 @@ def main() -> None:
 
     q = sub.add_parser("score", help="score downloaded images")
     q.add_argument("--device", default="cpu", choices=["cpu", "mps"])
-    q.add_argument("--no-aesthetic", action="store_true")
+    q.add_argument("--aesthetic", action="store_true",
+               help="blend in topiq_iaa at 25%% (off by default: rho=-0.04 vs human ratings)")
 
     args = p.parse_args()
     logging.basicConfig(
@@ -27,7 +28,7 @@ def main() -> None:
     elif args.cmd == "score":
         from taladrod.quality import score_listings
 
-        score_listings(device=args.device, aesthetic=not args.no_aesthetic)
+        score_listings(device=args.device, aesthetic=args.aesthetic)
 
 
 if __name__ == "__main__":

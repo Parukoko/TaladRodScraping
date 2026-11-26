@@ -28,3 +28,5 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 log_cli = true
 log_cli_level = "INFO"
+markers = ["slow: loads real IQA models (run with -m slow)"]
+addopts = "-m 'not slow'"
