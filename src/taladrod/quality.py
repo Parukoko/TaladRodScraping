@@ -28,6 +28,8 @@ LOW_CONTRAST_STD = 30  # well below p10 (51)
 UNDEREXPOSED_FRACTION = 0.30  # p90; black tyres/interiors are normal
 OVEREXPOSED_FRACTION = 0.10  # p90
 MIN_LONG_SIDE = 600  # taladrod serves images at max 600px
+GOOD_MIN = 7.5
+LOW_MAX = 6.0
 
 QUALITY_KEYS = (
     "technical_score",
@@ -129,7 +131,7 @@ _FLAG_TEXT = {
 
 
 def explain(score: float, flags: list[str], features: dict) -> str:
-    band = "Good" if score >= 6.5 else "Fair" if score >= 4.5 else "Low"
+    band = "Good" if score >= GOOD_MIN else "Fair" if score >= LOW_MAX else "Low"
     if not flags:
         if band == "Good":
             return "Good score: no exposure, sharpness or resolution issues detected."
@@ -144,8 +146,6 @@ def explain(score: float, flags: list[str], features: dict) -> str:
 
 
 class Scorer:
-    # torch/pyiqa are imported lazily: they are heavy, and the rest of this module
-    # (features, flags, cached rescoring, tests) works without them.
     def __init__(self, device: str = "cpu", aesthetic: bool = True):
         import pyiqa
         import torch
