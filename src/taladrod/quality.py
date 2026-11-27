@@ -3,6 +3,7 @@ from __future__ import annotations
 import html
 import json
 import logging
+import re
 from pathlib import Path
 
 import cv2
@@ -31,6 +32,22 @@ MIN_LONG_SIDE = 600  # taladrod serves images at max 600px
 GOOD_MIN = 7.5
 LOW_MAX = 6.0
 
+# Dealer text overlay (watermark, phone, LINE id, promo card) via EasyOCR.
+# Plain "has text" is useless here: odometers, plates, registration books and tax
+# stickers are legitimate content. Only contact/promo patterns count, plus dealer-
+# style names in the top/bottom band. On the 1,298-image set this flagged 14 images,
+# all true dealer overlays/ad cards on manual review.
+OCR_LANGS = ("th", "en")
+OCR_MIN_CONF = 0.5
+OCR_EDGE_BAND = 0.15  # fraction of height at top/bottom
+_PHONE_RE = re.compile(r"(?<!\d)0\d{8,9}(?!\d)|0\d{1,2}-\d{3,4}-?\d{0,4}")
+_CONTACT_RE = re.compile(
+    r"@[a-z0-9_.]{3,}|\bline\b|www\.|\.com\b|\.co\.th\b|facebook"
+    r"|โทร|ติดต่อ|สาขา|โปรโมชั่น|สแกน|scan|เปิดบริการ|ผ่อน|ดาวน์",
+    re.IGNORECASE,
+)
+_DEALER_RE = re.compile(r"cars?\b|car\s|auto|motor|รถมือสอง", re.IGNORECASE)
+
 QUALITY_KEYS = (
     "technical_score",
     "aesthetic_score",
@@ -39,6 +56,8 @@ QUALITY_KEYS = (
     "quality_flags",
     "quality_explanation",
     "percentile_in_dataset",
+    "has_text_overlay",
+    "overlay_text",
 )
 
 
@@ -114,7 +133,25 @@ def flags_for(features: dict) -> list[str]:
         flags.append("low_contrast")
     if max(f["width"], f["height"]) < MIN_LONG_SIDE:
         flags.append("low_resolution")
+    if f.get("text_overlay"):
+        flags.append("text_overlay")
     return flags
+
+
+def text_overlay_reasons(boxes: list) -> list[str]:
+    """boxes: [conf, x0, y0, x1, y1, text] with coords normalised to 0-1."""
+    reasons = set()
+    for conf, _x0, y0, _x1, y1, text in boxes:
+        if conf < OCR_MIN_CONF:
+            continue
+        m = _PHONE_RE.search(text)
+        if m and len(re.sub(r"\D", "", m.group())) >= 8:
+            reasons.add("phone")
+        if _CONTACT_RE.search(text):
+            reasons.add("contact")
+        if (y1 <= OCR_EDGE_BAND or y0 >= 1 - OCR_EDGE_BAND) and _DEALER_RE.search(text):
+            reasons.add("dealer_name")
+    return sorted(reasons)
 
 
 _FLAG_TEXT = {
@@ -127,6 +164,7 @@ _FLAG_TEXT = {
     "crushed_shadows": lambda f: f"{f['pct_underexposed']:.0%} crushed shadows",
     "low_contrast": lambda f: f"low contrast (std {f['contrast_std']:.0f})",
     "low_resolution": lambda f: f"low resolution ({f['width']}x{f['height']})",
+    "text_overlay": lambda f: f"dealer text overlay ({', '.join(f['text_overlay'])})",
 }
 
 
@@ -183,6 +221,34 @@ class Scorer:
         return out
 
 
+class TextDetector:
+    # easyocr is imported lazily (heavy; first run downloads ~100 MB of models).
+    def __init__(self, device: str = "cpu"):
+        import easyocr
+
+        self.reader = easyocr.Reader(
+            list(OCR_LANGS), gpu=device != "cpu", verbose=False
+        )
+
+    def boxes(self, img_bgr: np.ndarray) -> list:
+        h, w = img_bgr.shape[:2]
+        out = []
+        for box, text, conf in self.reader.readtext(img_bgr):
+            xs = [p[0] for p in box]
+            ys = [p[1] for p in box]
+            out.append(
+                [
+                    round(float(conf), 3),
+                    round(min(xs) / w, 3),
+                    round(min(ys) / h, 3),
+                    round(max(xs) / w, 3),
+                    round(max(ys) / h, 3),
+                    text,
+                ]
+            )
+        return out
+
+
 def _cache_key(path: Path, aesthetic: bool) -> str:
     st = path.stat()
     return (
@@ -195,6 +261,7 @@ def score_listings(
     output_dir: Path = OUTPUT_DIR,
     device: str = "cpu",
     aesthetic: bool = False,
+    ocr: bool = True,
 ) -> list[dict]:
 
     listings_path = output_dir / "listings.json"
@@ -211,30 +278,43 @@ def score_listings(
         img for car in cars for img in car.get("images", []) if img.get("local_path")
     ]
     scorer = None
+    detector = None
     for img in tqdm(entries, desc="Scoring images", unit="img"):
         path = output_dir / img["local_path"]
         if not path.exists():
             _mark_unscored(img, "file missing")
             continue
         key = _cache_key(path, aesthetic)
-        if key not in cache:
+        need_iqa = key not in cache
+        need_ocr = ocr and "ocr" not in cache.get(key, {})
+        if need_iqa or need_ocr:
             bgr = cv2.imread(str(path), cv2.IMREAD_COLOR)
             if bgr is None:
                 _mark_unscored(img, "file unreadable")
                 continue
-            if scorer is None:
-                scorer = Scorer(device=device, aesthetic=aesthetic)
-            cache[key] = {
-                "raw": scorer.raw_scores(bgr),
-                "features": image_features(bgr),
-            }
+            if need_iqa:
+                if scorer is None:
+                    scorer = Scorer(device=device, aesthetic=aesthetic)
+                cache[key] = {
+                    "raw": scorer.raw_scores(bgr),
+                    "features": image_features(bgr),
+                }
+            if need_ocr:
+                if detector is None:
+                    detector = TextDetector(device=device)
+                # OCR results are stored next to the IQA entry so adding OCR to an
+                # existing cache does not re-run the IQA models.
+                cache[key]["ocr"] = detector.boxes(bgr)
         img["_cached"] = cache[key]
 
     scored = [img for img in entries if "_cached" in img]
 
     for img in scored:
         c = img.pop("_cached")
-        raw, feats = c["raw"], c["features"]
+        raw, feats = c["raw"], dict(c["features"])
+        boxes = c.get("ocr") if ocr else None
+        if boxes is not None:
+            feats["text_overlay"] = text_overlay_reasons(boxes)
         tech = to_0_10(raw[TECH_METRIC], TECH_METRIC)
         aes = to_0_10(raw[AES_METRIC], AES_METRIC) if AES_METRIC in raw else None
         score = combine(tech, aes)
@@ -247,6 +327,12 @@ def score_listings(
             quality_features=feats,
             quality_flags=flags,
             quality_explanation=explain(score, flags, feats),
+            has_text_overlay=bool(feats["text_overlay"]) if boxes is not None else None,
+            overlay_text=(
+                [b[5] for b in boxes if b[0] >= OCR_MIN_CONF]
+                if feats.get("text_overlay")
+                else []
+            ),
         )
         img.pop("error", None)
 
@@ -267,6 +353,9 @@ def score_listings(
             "min": min(vals) if vals else None,
             "max": max(vals) if vals else None,
             "n_scored": len(vals),
+            "n_text_overlay": sum(
+                1 for i in car.get("images", []) if i.get("has_text_overlay")
+            ),
         }
 
     missing = sum(
@@ -286,7 +375,11 @@ def score_listings(
             "aesthetic": AES_WEIGHT if aesthetic else 0.0,
         },
         "sharpness_blur_threshold": SHARPNESS_BLUR_THRESHOLD,
+        "ocr": f"easyocr {'+'.join(OCR_LANGS)} (conf >= {OCR_MIN_CONF})"
+        if ocr
+        else None,
         "n_images_scored": len(scored),
+        "n_text_overlay": sum(1 for i in scored if i.get("has_text_overlay")),
     }
     data_path.write_text(
         json.dumps(cars, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -313,6 +406,7 @@ def write_contact_sheet(scored: list[dict], out: Path, meta: dict, n: int = 20) 
         (f"Top {n}", ranked[:n]),
         ("Middle 10", ranked[max(0, mid - 5) : mid + 5]),
         (f"Bottom {n}", ranked[-n:][::-1]),
+        ("Dealer text overlay", [i for i in ranked if i.get("has_text_overlay")]),
     ]
 
     def card(img: dict) -> str:

@@ -6,7 +6,14 @@ import pytest
 cv2 = pytest.importorskip("cv2")
 
 from taladrod import quality
-from taladrod.quality import combine, explain, flags_for, image_features, to_0_10
+from taladrod.quality import (
+    combine,
+    explain,
+    flags_for,
+    image_features,
+    text_overlay_reasons,
+    to_0_10,
+)
 
 
 def _textured(h=600, w=800, seed=0):
@@ -134,8 +141,20 @@ class _FakeScorer:
         return {"topiq_nr": m, "topiq_iaa": 1 + 9 * m}
 
 
+class _FakeDetector:
+    def __init__(self, **_):
+        pass
+
+    def boxes(self, img):
+        # bright image (car 1) carries a dealer phone watermark
+        if img.mean() > 80:
+            return [[0.9, 0.0, 0.02, 0.3, 0.08, "084-899-9999"]]
+        return [[0.95, 0.4, 0.7, 0.6, 0.76, "1กข 1234"]]  # number plate
+
+
 def test_score_listings_end_to_end(tmp_path, monkeypatch):
     monkeypatch.setattr(quality, "Scorer", _FakeScorer)
+    monkeypatch.setattr(quality, "TextDetector", _FakeDetector)
     (tmp_path / "images").mkdir()
     cars = []
     for cid, factor in [("1", 1.0), ("2", 0.3)]:
@@ -173,5 +192,62 @@ def test_score_listings_end_to_end(tmp_path, monkeypatch):
     assert (tmp_path / "quality_report.html").exists()
     listings = json.loads((tmp_path / "listings.json").read_text())
     assert listings[0]["images"][0]["quality_score"] is None
+    assert good["has_text_overlay"] is True
+    assert good["quality_flags"][-1] == "text_overlay"
+    assert good["overlay_text"] == ["084-899-9999"]
+    assert "dealer text overlay (phone)" in good["quality_explanation"]
+    assert bad["has_text_overlay"] is False and bad["overlay_text"] == []
+    assert out[0]["photo_quality"]["n_text_overlay"] == 1
     monkeypatch.setattr(quality, "Scorer", lambda **_: pytest.fail("cache miss"))
+    monkeypatch.setattr(quality, "TextDetector", lambda **_: pytest.fail("ocr miss"))
     quality.score_listings(tmp_path)
+    no_ocr = quality.score_listings(tmp_path, ocr=False)[0]["images"][0]
+    assert no_ocr["has_text_overlay"] is None
+    assert "text_overlay" not in no_ocr["quality_flags"]
+
+
+def test_adding_ocr_reuses_iqa_cache(tmp_path, monkeypatch):
+    monkeypatch.setattr(quality, "Scorer", _FakeScorer)
+    (tmp_path / "images").mkdir()
+    cv2.imwrite(str(tmp_path / "images" / "1_01.jpg"), _textured())
+    cars = [{"cid": "1", "images": [{"local_path": "images/1_01.jpg"}]}]
+    (tmp_path / "listings.json").write_text(json.dumps(cars))
+    quality.score_listings(tmp_path, ocr=False)
+    monkeypatch.setattr(quality, "Scorer", lambda **_: pytest.fail("IQA re-run"))
+    monkeypatch.setattr(quality, "TextDetector", _FakeDetector)
+    img = quality.score_listings(tmp_path)[0]["images"][0]
+    assert img["has_text_overlay"] is True
+
+
+def _box(text, conf=0.9, y0=0.4, y1=0.45):
+    return [conf, 0.1, y0, 0.5, y1, text]
+
+
+@pytest.mark.parametrize(
+    "boxes, expected",
+    [
+        ([_box("081-239-9999")], ["phone"]),
+        ([_box("0812399999")], ["phone"]),
+        ([_box(" @bigcar")], ["contact"]),
+        ([_box("add line")], ["contact"]),
+        ([_box("สาขาบางแค)")], ["contact"]),
+        ([_box("zupercars", y0=0.02, y1=0.08)], ["dealer_name"]),
+        ([_box("bbsmart car", y0=0.9, y1=0.97)], ["dealer_name"]),
+        # in-scene text that is part of a normal listing photo
+        ([_box("zupercars")], []),  # dealer word mid-frame (e.g. showroom sign)
+        ([_box("ณศ 8100"), _box("กรุงเทพมหานคร")], []),  # number plate
+        ([_box("120"), _box("140 160"), _box("031343km")], []),  # odometer
+        ([_box("'03112304")], []),  # tax sticker serial, no separator
+        ([_box("รายการจดทะเบียน", y0=0.0, y1=0.05)], []),  # registration book
+        ([_box("081-239-9999", conf=0.3)], []),  # low confidence
+    ],
+)
+def test_text_overlay_reasons(boxes, expected):
+    assert text_overlay_reasons(boxes) == expected
+
+
+def test_text_overlay_flag_and_explanation():
+    f = {**CLEAN, "text_overlay": ["contact", "phone"]}
+    assert flags_for(f) == ["text_overlay"]
+    assert "dealer text overlay (contact, phone)" in explain(7.0, ["text_overlay"], f)
+    assert flags_for({**CLEAN, "text_overlay": []}) == []

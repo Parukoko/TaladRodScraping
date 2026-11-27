@@ -18,6 +18,11 @@ def main() -> None:
         action="store_true",
         help="blend in topiq_iaa at 25%% (off by default: rho=-0.04 vs human ratings)",
     )
+    q.add_argument(
+        "--no-ocr",
+        action="store_true",
+        help="skip EasyOCR dealer text-overlay detection (has_text_overlay = null)",
+    )
 
     args = p.parse_args()
     logging.basicConfig(
@@ -31,7 +36,9 @@ def main() -> None:
     elif args.cmd == "score":
         from taladrod.quality import score_listings
 
-        score_listings(device=args.device, aesthetic=args.aesthetic)
+        score_listings(
+            device=args.device, aesthetic=args.aesthetic, ocr=not args.no_ocr
+        )
 
 
 if __name__ == "__main__":

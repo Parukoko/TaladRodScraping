@@ -4,7 +4,7 @@ Usage:
     python scripts/validate_quality.py [output/human_ratings.csv]
 
 The CSV needs columns ``local_path,human_score``; paths must match ``images[].local_path``
-in output/listings.json (run ``python -m taladrod score`` first).
+in output/data.json (run ``python -m taladrod score`` first).
 """
 
 import csv
@@ -20,7 +20,7 @@ N_BOOT = 2000
 
 
 def load(ratings_path: Path) -> tuple[list[dict], np.ndarray]:
-    cars = json.loads((OUTPUT / "listings.json").read_text(encoding="utf-8"))
+    cars = json.loads((OUTPUT / "data.json").read_text(encoding="utf-8"))
     by_path = {
         i["local_path"]: i for c in cars for i in c["images"] if i.get("local_path")
     }
@@ -55,24 +55,39 @@ def main() -> None:
     candidates = {
         "quality_score (final)": np.array([r["quality_score"] for r in rows]),
         "technical_score (topiq_nr)": np.array([r["technical_score"] for r in rows]),
-        "aesthetic_score (topiq_iaa)": np.array([r["aesthetic_score"] for r in rows]),
         "baseline: sharpness (Laplacian)": feat("sharpness_laplacian_var"),
         "baseline: brightness mean": feat("brightness_mean"),
         "baseline: contrast std": feat("contrast_std"),
     }
+    has_aes = all(r.get("aesthetic_score") is not None for r in rows)
+    if has_aes:
+        candidates["aesthetic_score (topiq_iaa)"] = np.array(
+            [r["aesthetic_score"] for r in rows]
+        )
     print(f"{'signal':34s} {'rho':>6s} {'p':>8s}   95% bootstrap CI")
     for name, x in candidates.items():
         rho, p = spearmanr(x, human)
         lo, hi = boot_ci(x, human, rng)
         print(f"{name:34s} {rho:6.3f} {p:8.4f}   [{lo:.2f}, {hi:.2f}]")
 
-    tech, aes = (
-        candidates["technical_score (topiq_nr)"],
-        candidates["aesthetic_score (topiq_iaa)"],
-    )
-    print("\ntechnical weight sweep (aesthetic = 1 - w):")
-    for w in (1.0, 0.9, 0.75, 0.5, 0.25, 0.0):
-        print(f"  w={w:4.2f}  rho={spearmanr(w * tech + (1 - w) * aes, human)[0]:.3f}")
+    if has_aes:
+        tech = candidates["technical_score (topiq_nr)"]
+        aes = candidates["aesthetic_score (topiq_iaa)"]
+        print("\ntechnical weight sweep (aesthetic = 1 - w):")
+        for w in (1.0, 0.9, 0.75, 0.5, 0.25, 0.0):
+            rho = spearmanr(w * tech + (1 - w) * aes, human)[0]
+            print(f"  w={w:4.2f}  rho={rho:.3f}")
+    else:
+        print(
+            "\n(aesthetic scores absent: rerun `score --aesthetic` for the weight sweep)"
+        )
+
+    overlay = np.array([bool(r.get("has_text_overlay")) for r in rows])
+    if overlay.any():
+        print(
+            f"\ntext overlay: {overlay.sum()} rated images; mean human "
+            f"{human[overlay].mean():.1f} vs {human[~overlay].mean():.1f} without"
+        )
 
     q = candidates["quality_score (final)"]
     err = np.argsort(-np.abs(rankdata(q) - rankdata(human)))
