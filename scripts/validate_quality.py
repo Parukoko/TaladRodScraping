@@ -82,13 +82,6 @@ def main() -> None:
             "\n(aesthetic scores absent: rerun `score --aesthetic` for the weight sweep)"
         )
 
-    overlay = np.array([bool(r.get("has_text_overlay")) for r in rows])
-    if overlay.any():
-        print(
-            f"\ntext overlay: {overlay.sum()} rated images; mean human "
-            f"{human[overlay].mean():.1f} vs {human[~overlay].mean():.1f} without"
-        )
-
     q = candidates["quality_score (final)"]
     err = np.argsort(-np.abs(rankdata(q) - rankdata(human)))
     print("\nlargest rank disagreements (human vs model):")

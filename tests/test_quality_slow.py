@@ -41,26 +41,3 @@ def test_darkening_lowers_score(scorer, good_img):
     dark = tech_score(scorer, (good_img * 0.25).astype(np.uint8))
     print(f"base={base:.2f} dark={dark:.2f}")
     assert dark < base
-
-
-def test_ocr_detects_phone_watermark(good_img):
-    pytest.importorskip("easyocr")
-    from taladrod.quality import TextDetector, text_overlay_reasons
-
-    det = TextDetector()
-    clean = text_overlay_reasons(det.boxes(good_img))
-    marked = good_img.copy()
-    h, w = marked.shape[:2]
-    cv2.rectangle(marked, (0, 0), (w, h // 10), (255, 255, 255), -1)
-    cv2.putText(
-        marked,
-        "CALL 081-234-5678",
-        (10, h // 13),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        h / 600,
-        (0, 0, 0),
-        2,
-    )
-    print(f"clean={clean} marked={text_overlay_reasons(det.boxes(marked))}")
-    assert clean == []
-    assert "phone" in text_overlay_reasons(det.boxes(marked))

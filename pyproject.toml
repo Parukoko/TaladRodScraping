@@ -20,7 +20,6 @@ score = [
     "torch",
     "torchvision",
     "pyiqa",
-    "easyocr>=1.7.2",
 ]
 dev = ["pytest", "ruff"]
 
