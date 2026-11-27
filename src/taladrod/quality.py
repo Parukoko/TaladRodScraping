@@ -40,6 +40,9 @@ LOW_MAX = 6.0
 OCR_LANGS = ("th", "en")
 OCR_MIN_CONF = 0.5
 OCR_EDGE_BAND = 0.15  # fraction of height at top/bottom
+# Points taken off quality_score for a dealer text overlay: IQA models rate clean
+# ad cards and watermarked photos highly, but they are worse listing photos.
+OVERLAY_PENALTY = 2.0
 _PHONE_RE = re.compile(r"(?<!\d)0\d{8,9}(?!\d)|0\d{1,2}-\d{3,4}-?\d{0,4}")
 _CONTACT_RE = re.compile(
     r"@[a-z0-9_.]{3,}|\bline\b|www\.|\.com\b|\.co\.th\b|facebook"
@@ -168,19 +171,33 @@ _FLAG_TEXT = {
 }
 
 
-def explain(score: float, flags: list[str], features: dict) -> str:
+def _explain_pixels(score: float, flags: list[str], features: dict) -> str:
     band = "Good" if score >= GOOD_MIN else "Fair" if score >= LOW_MAX else "Low"
     if not flags:
         if band == "Good":
-            return "Good score: no exposure, sharpness or resolution issues detected."
+            return "Good score: no exposure, sharpness or resolution issues detected"
         return (
             f"{band} score from the model; no simple pixel-level issue found "
-            "(may be noise, compression or composition)."
+            "(may be noise, compression or composition)"
         )
     issues = ", ".join(_FLAG_TEXT[f](features) for f in flags)
     if band == "Good":
-        return f"Good score; minor notes: {issues}."
-    return f"{band} score, likely due to: {issues}."
+        return f"Good score; minor notes: {issues}"
+    return f"{band} score, likely due to: {issues}"
+
+
+def explain(
+    score: float, flags: list[str], features: dict, penalty: float = 0.0
+) -> str:
+    """score is the final score; penalty is what the text overlay took off it."""
+    pixel_flags = [f for f in flags if f != "text_overlay"]
+    text = _explain_pixels(score + penalty, pixel_flags, features)
+    if "text_overlay" not in flags:
+        return text + "."
+    overlay = _FLAG_TEXT["text_overlay"](features)
+    if penalty:
+        return f"{text}; {overlay} lowered it by {penalty:.1f} to {score:.1f}."
+    return f"{text}; also {overlay}."
 
 
 class Scorer:
@@ -262,6 +279,7 @@ def score_listings(
     device: str = "cpu",
     aesthetic: bool = False,
     ocr: bool = True,
+    overlay_penalty: float = OVERLAY_PENALTY,
 ) -> list[dict]:
 
     listings_path = output_dir / "listings.json"
@@ -319,6 +337,10 @@ def score_listings(
         aes = to_0_10(raw[AES_METRIC], AES_METRIC) if AES_METRIC in raw else None
         score = combine(tech, aes)
         flags = flags_for(feats)
+        penalty = 0.0
+        if "text_overlay" in flags and overlay_penalty:
+            penalty = round(min(overlay_penalty, score), 1)
+            score = round(score - penalty, 1)
         img.update(
             quality_score=score,
             technical_score=round(tech, 1),
@@ -326,7 +348,7 @@ def score_listings(
             quality_raw={k: round(v, 4) for k, v in raw.items()},
             quality_features=feats,
             quality_flags=flags,
-            quality_explanation=explain(score, flags, feats),
+            quality_explanation=explain(score, flags, feats, penalty),
             has_text_overlay=bool(feats["text_overlay"]) if boxes is not None else None,
             overlay_text=(
                 [b[5] for b in boxes if b[0] >= OCR_MIN_CONF]
@@ -378,6 +400,7 @@ def score_listings(
         "ocr": f"easyocr {'+'.join(OCR_LANGS)} (conf >= {OCR_MIN_CONF})"
         if ocr
         else None,
+        "overlay_penalty": overlay_penalty if ocr else None,
         "n_images_scored": len(scored),
         "n_text_overlay": sum(1 for i in scored if i.get("has_text_overlay")),
     }

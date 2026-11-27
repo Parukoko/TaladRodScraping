@@ -39,22 +39,29 @@ def parse_listing_page(html: str) -> list[dict]:
         if car.get("type") != "car":
             logger.debug("Skipping non-car entry: %s", car)
             continue
-        cid = car["cid"]
+        cid = car.get("cid")
+        if not cid:
+            logger.warning("Skipping car entry without cid: %s", car)
+            continue
         if cid in seen:
             logger.debug("Duplicate car ID found: %s", cid)
             continue
-        seen.add(cid)
-        parsed_cars.append(
-            {
-                "cid": car["cid"],
+        try:
+            parsed = {
+                "cid": cid,
                 "make_id": car["mk"],
                 "model": car["model"],
                 "name": car["namemmt"],
                 "year": int(car["yr4"]),
-                "price": int(car["prc"].replace(",", "")),
-                "source_url": f"{DETAIL_URL}?cid={car['cid']}",
+                "price": int(str(car["prc"]).replace(",", "")),
+                "source_url": f"{DETAIL_URL}?cid={cid}",
             }
-        )
+        except (KeyError, TypeError, ValueError) as e:
+            # one malformed entry (e.g. empty price) must not drop the whole page
+            logger.warning("Skipping malformed car cid=%s: %r", cid, e)
+            continue
+        seen.add(cid)
+        parsed_cars.append(parsed)
     logger.info("Parsed %d cars from listing page", len(parsed_cars))
     return parsed_cars
 

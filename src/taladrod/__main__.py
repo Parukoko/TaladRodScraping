@@ -23,6 +23,12 @@ def main() -> None:
         action="store_true",
         help="skip EasyOCR dealer text-overlay detection (has_text_overlay = null)",
     )
+    q.add_argument(
+        "--overlay-penalty",
+        type=float,
+        default=2.0,
+        help="points taken off photos with a dealer text overlay (0 = flag only)",
+    )
 
     args = p.parse_args()
     logging.basicConfig(
@@ -37,7 +43,10 @@ def main() -> None:
         from taladrod.quality import score_listings
 
         score_listings(
-            device=args.device, aesthetic=args.aesthetic, ocr=not args.no_ocr
+            device=args.device,
+            aesthetic=args.aesthetic,
+            ocr=not args.no_ocr,
+            overlay_penalty=args.overlay_penalty,
         )
 
 

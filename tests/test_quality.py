@@ -124,11 +124,11 @@ def test_explanation_variants():
     assert low.startswith("Low score, likely due to:")
     assert "500x375" in low and "15% blown" in low and "20 < 600" in low
 
-    assert explain(5.0, flags, f).startswith("Fair score, likely due to:")
-    assert explain(7.2, flags, f).startswith("Good score; minor notes:")
-    assert explain(7.2, [], f).startswith("Good score: no")
+    assert explain(6.5, flags, f).startswith("Fair score, likely due to:")
+    assert explain(8.0, flags, f).startswith("Good score; minor notes:")
+    assert explain(8.0, [], f).startswith("Good score: no")
     assert "may be noise, compression or composition" in explain(3.9, [], f)
-    assert explain(5.0, [], f).startswith("Fair score from the model")
+    assert explain(6.5, [], f).startswith("Fair score from the model")
 
 
 class _FakeScorer:
@@ -195,7 +195,11 @@ def test_score_listings_end_to_end(tmp_path, monkeypatch):
     assert good["has_text_overlay"] is True
     assert good["quality_flags"][-1] == "text_overlay"
     assert good["overlay_text"] == ["084-899-9999"]
-    assert "dealer text overlay (phone)" in good["quality_explanation"]
+    assert (
+        "dealer text overlay (phone) lowered it by 2.0" in good["quality_explanation"]
+    )
+    assert good["quality_score"] == round(good["technical_score"] - 2.0, 1)
+    assert bad["quality_score"] == bad["technical_score"]  # plate text: no penalty
     assert bad["has_text_overlay"] is False and bad["overlay_text"] == []
     assert out[0]["photo_quality"]["n_text_overlay"] == 1
     monkeypatch.setattr(quality, "Scorer", lambda **_: pytest.fail("cache miss"))
@@ -204,6 +208,11 @@ def test_score_listings_end_to_end(tmp_path, monkeypatch):
     no_ocr = quality.score_listings(tmp_path, ocr=False)[0]["images"][0]
     assert no_ocr["has_text_overlay"] is None
     assert "text_overlay" not in no_ocr["quality_flags"]
+    assert no_ocr["quality_score"] == no_ocr["technical_score"]
+    flag_only = quality.score_listings(tmp_path, overlay_penalty=0)[0]["images"][0]
+    assert flag_only["has_text_overlay"] is True
+    assert flag_only["quality_score"] == flag_only["technical_score"]
+    assert "; also dealer text overlay (phone)." in flag_only["quality_explanation"]
 
 
 def test_adding_ocr_reuses_iqa_cache(tmp_path, monkeypatch):
@@ -249,5 +258,17 @@ def test_text_overlay_reasons(boxes, expected):
 def test_text_overlay_flag_and_explanation():
     f = {**CLEAN, "text_overlay": ["contact", "phone"]}
     assert flags_for(f) == ["text_overlay"]
-    assert "dealer text overlay (contact, phone)" in explain(7.0, ["text_overlay"], f)
+    # model said 8.1 (Good); the overlay penalty, not a pixel issue, made it 6.1
+    assert explain(6.1, ["text_overlay"], f, penalty=2.0) == (
+        "Good score: no exposure, sharpness or resolution issues detected; "
+        "dealer text overlay (contact, phone) lowered it by 2.0 to 6.1."
+    )
+    low = explain(
+        4.5, ["blurry", "text_overlay"], {**f, "sharpness_laplacian_var": 20.0}, 2.0
+    )
+    assert low.startswith("Fair score, likely due to: soft focus")
+    assert "likely due to: dealer" not in low
+    assert explain(7.0, ["text_overlay"], f).endswith(
+        "; also dealer text overlay (contact, phone)."
+    )
     assert flags_for({**CLEAN, "text_overlay": []}) == []

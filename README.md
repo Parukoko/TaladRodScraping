@@ -21,6 +21,7 @@ uv run python -m taladrod score                   # -> output/data.json, quality
 uv run python -m taladrod score --device mps      # Apple-silicon GPU
 uv run python -m taladrod score --aesthetic       # blend in topiq_iaa at 25%
 uv run python -m taladrod score --no-ocr          # skip dealer text-overlay detection
+uv run python -m taladrod score --overlay-penalty 0   # flag overlays without lowering the score
 uv run python scripts/validate_quality.py         # Spearman vs output/human_ratings.csv
 ```
 
@@ -43,7 +44,7 @@ Per image:
 | field | meaning |
 | --- | --- |
 | `local_path`, `source_url` | `local_path` is `null` and `error` is set if the download failed |
-| `quality_score` | 0–10 final score |
+| `quality_score` | 0–10 final score (model score minus the text-overlay penalty) |
 | `technical_score`, `aesthetic_score` | 0–10 model scores (`aesthetic_score` is `null` unless `--aesthetic`) |
 | `quality_flags` | `blurry`, `too_dark`, `too_bright`, `overexposed`, `crushed_shadows`, `low_contrast`, `low_resolution`, `text_overlay` |
 | `quality_explanation` | one-sentence, human-readable reason |
@@ -68,7 +69,8 @@ image flagged for a text overlay.
   stickers are normal listing content. The flag is set only by confident text
   (conf ≥ 0.5) that contains a phone number, a contact or promo pattern (`@id`,
   `line`, `www`, `โทร`, `สาขา`, `สแกน`, …), or a dealer-style name in the top or
-  bottom 15% of the frame. The flag does not change `quality_score`.
+  bottom 15% of the frame. A flagged photo loses 2.0 points (`--overlay-penalty`),
+  and its explanation states the deduction.
 
 ## Tests
 

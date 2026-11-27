@@ -1,7 +1,7 @@
 [project]
 name = "taladrodscraping"
 version = "0.1.0"
-description = "Add your description here"
+description = "Scrape taladrod.com used-car listings and score listing photo quality"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

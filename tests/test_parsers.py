@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 from taladrod.config import CAR_TYPES, PRIMARY_ORDER
@@ -62,3 +63,26 @@ def test_detail_no_mileage():
 
 def test_primary_order_matches_types():
     assert set(PRIMARY_ORDER) == set(CAR_TYPES.values())
+
+
+def test_listing_skips_malformed_car():
+    good = {
+        "type": "car",
+        "cid": "1",
+        "mk": "10",
+        "model": "X",
+        "namemmt": "X",
+        "yr4": "2020",
+        "prc": "1,000",
+    }
+    cars = [
+        good,
+        {**good, "cid": "2", "prc": ""},
+        {**good, "cid": "3", "yr4": None},
+        {k: v for k, v in good.items() if k != "cid"},
+        {**good, "cid": "4"},
+    ]
+    html = f"<script>var SchDataJSON={json.dumps({'cars': cars})};</script>"
+    parsed = parse_listing_page(html)
+    assert [c["cid"] for c in parsed] == ["1", "4"]
+    assert parsed[0]["price"] == 1000
