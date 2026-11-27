@@ -352,7 +352,7 @@ def score_listings(
             has_text_overlay=bool(feats["text_overlay"]) if boxes is not None else None,
             overlay_text=(
                 [b[5] for b in boxes if b[0] >= OCR_MIN_CONF]
-                if feats.get("text_overlay")
+                if boxes is not None and feats.get("text_overlay")
                 else []
             ),
         )
